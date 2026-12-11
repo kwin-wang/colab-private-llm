@@ -1,0 +1,227 @@
+# 排障手册
+
+下面每条都是真实遇到过的，不是设想。
+
+---
+
+## 1. `colab new` 反复要求授权
+
+**现象**
+
+```
+Enter the authorization code:
+To authorize colab-cli, visit this URL in any browser: ...
+Aborted.
+```
+
+每次调用都要重新授权，钥匙串里查不到 `google-colab-cli` 条目。
+
+**原因**：OAuth 授权码只能交互式输入，非 TTY 环境下 `input()` 直接读到 EOF。
+
+**修法**：在真实终端里跑一次任意 `colab` 命令完成授权，之后 token 存进系统钥匙串：
+
+```bash
+colab sessions
+```
+
+如果钥匙串被锁（Linux 的 SecretService），改用 ADC：
+
+```bash
+gcloud auth application-default login \
+  --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
+colab --auth=adc sessions
+```
+
+---
+
+## 2. 申请 A100 卡住十几分钟没有输出
+
+**现象**：`colab new --gpu A100` 停在 `Creating session...`，`colab sessions` 也看不到实例。
+
+**原因**：分配请求可能长时间挂起，CLI 默认没有请求超时。
+
+**修法**：给请求加超时并限制重试次数，让它快速失败而不是干等：
+
+```bash
+COLAB_CLI_REQUEST_TIMEOUT=35 \
+COLAB_CLI_ASSIGN_RETRIES=1 \
+COLAB_CLI_RETRY_BACKOFF=3 \
+colab new --gpu A100 -s my-model
+```
+
+---
+
+## 3. `HTTP 503` 分配失败
+
+**现象**
+
+```
+Backend returned HTTP 503 while allocating A100.
+```
+
+**两种可能**，区分方法看账号是否第一次用 Colab：
+
+- **首次使用**：需要先在浏览器打开 <https://colab.research.google.com/> 接受条款。
+- **容量不足**：等一会儿重试，或换 accelerator（`A100` → `L4` → `T4`）。
+
+`--high-mem`（80 GiB）比标准规格更难抢，失败率明显更高。
+
+---
+
+## 4. `Port 8080 is already in use`
+
+**现象**
+
+```
+strata: Port 8080 is already in use by another program.
+```
+
+**原因**：Colab 运行时自己占了 8080。
+
+**修法**：换端口，`--port 8081`。本项目默认就用 8081。
+
+---
+
+## 5. `no kernel image is available` / 架构缺失
+
+**现象**：引擎启动即崩，或者用 `cuobjdump` 检查发现包里没有目标架构。
+
+```bash
+cuobjdump -lelf strata-dsv41     # 看 ELF cubin
+cuobjdump -lptx strata-dsv41     # 看 PTX
+```
+
+实测 v0.2.13 的 CUDA13 包只有 `sm_86 / sm_89 / sm_120`，A100 的 `sm_80` 不在里面。
+
+**修法**：从源码编译目标架构：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_DSV41=ON -DSTRATA_BUILD_TESTS=OFF \
+  -DCMAKE_CUDA_ARCHITECTURES=80
+cmake --build build --target strata-dsv41 -j 8
+```
+
+Colab 的 12 核机器上约 10 分钟。
+
+---
+
+## 6. `native_experts.txt does not match the model`
+
+**现象**
+
+```
+strata generate: ArenaExpertSource: the pack's native_experts.txt does not match the model:
+blk.0.ffn_gate_exps.weight ... starts at byte 994812192, the pack says 994197792
+```
+
+**原因**：换了量化档或社区改版权重，但引擎复用了按模型名缓存的旧包。专家张量偏移变了。
+
+**修法**：用新权重重建包，别改缓存目录名糊过去：
+
+```bash
+cd /root/.local/share/strata/terminal/<版本>
+./python/bin/python3 tools/iq_pack.py \
+  --gguf /path/to/model-00001-of-00002.gguf \
+  --compat-bf16 \
+  --out /path/to/new-pack
+```
+
+然后把 `new-pack` 放到 `~/.local/share/strata/Strata-data/packs/<模型名>`。
+
+> 依赖：`iq_pack.py` 需要 `gguf`、`numpy`、`regex`。
+> 装到引擎自带的 Python 里：`./python/bin/python3 -m pip install gguf numpy regex`。
+
+---
+
+## 7. `Timeout waiting for output` 长任务被杀
+
+**现象**
+
+```
+TimeoutError: Timeout waiting for output: no message from the kernel for 30s.
+```
+
+**原因**：下载 / 编译 / 模型加载期间没有输出，kernel 连接被判定静默。
+
+**修法**：不要用长连接等结果，改成后台任务 + 日志哨兵：
+
+```bash
+nohup bash job.sh > job.log 2>&1 < /dev/null &
+# 之后轮询
+grep -q JOB_DONE job.log && tail -20 job.log
+```
+
+---
+
+## 8. 大文件下载中断 / SHA 校验不过
+
+**现象**：分片下载到一半 `RuntimeError`，或最后校验不一致。
+
+**原因**：HF 的 Range 请求在并发较高时会偶发中断，重试也可能连续失败。
+
+**修法**：分区间下载 + 单区间补传，最后统一校验：
+
+```python
+# 伪代码
+for chunk in chunks(size, 2 << 30):
+    retry(download_range, chunk, times=4)
+# 主下载结束后，只补失败区间
+for chunk in failed:
+    repair(chunk)
+assert sha256(file) == expected
+```
+
+---
+
+## 9. 服务起来了，但本地 `curl` 连不上
+
+**检查顺序**
+
+```bash
+# 1. 实例内是否活着
+colab ssh -s <name> -- 'curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8081/v1/models'
+
+# 2. 本地是否有监听
+lsof -nP -iTCP:8081 -sTCP:LISTEN
+
+# 3. 隧道是否真的转发到对的端口
+ssh -N -L 8081:127.0.0.1:8081 \
+  -o "ProxyCommand=colab ssh --proxy-mode -s <name>" \
+  -o ExitOnForwardFailure=yes \
+  root@colab-runtime
+```
+
+**常见坑**：`colab ssh -s name -- -N -L ...` 这种写法不行——`colab ssh` 的 `--` 后面是
+要执行的命令，`-N` 会被当成命令名报 `command not found`。必须用 `ProxyCommand` 形式。
+
+---
+
+## 10. 实例闲置也在烧额度
+
+**现象**：什么都没干，计算单元还在掉。
+
+**原因**：Colab 实例只要没释放就一直计费，跟有没有请求无关。
+
+**修法**：
+
+```bash
+colab stop -s <name>      # 或 cpl down
+colab sessions            # 确认列表为空
+```
+
+---
+
+## 11. 模型能跑但只有 1–2 tok/s
+
+**现象**：生成速度极慢，日志里大量磁盘读。
+
+```
+decode reads from the disk: 211.1 MB a token
+store: 85.4% of the CPU lane's experts were in RAM ...
+```
+
+**原因**：模型太大，专家权重放不进显存，每个 token 都要从盘上读。
+
+**修法**：换小一档的模型。40 GiB 卡上 66 GB 的 Qwen 有 120+ tok/s，
+231 GB 的 DeepSeek 只有 1.5 tok/s——**这不是配置问题，是物理问题**。
