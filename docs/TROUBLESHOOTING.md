@@ -225,3 +225,58 @@ store: 85.4% of the CPU lane's experts were in RAM ...
 
 **修法**：换小一档的模型。40 GiB 卡上 66 GB 的 Qwen 有 120+ tok/s，
 231 GB 的 DeepSeek 只有 1.5 tok/s——**这不是配置问题，是物理问题**。
+
+---
+
+## 12. 后台任务启动了，但 `ssh` 一直不返回
+
+**现象**：`nohup cmd &` 明明加了 `&`，`colab ssh` 还是挂住，最后被本地超时打断。
+
+**原因**：后台进程仍挂在继承来的通道上，ssh 会等到它跑完才关闭。
+
+**修法**：用 `setsid` 把它放进独立会话：
+
+```bash
+setsid bash -c 'long job' > job.log 2>&1 < /dev/null & echo LAUNCHED
+```
+
+实测从"挂满 120 秒超时"变成 **0.8 秒返回**。
+
+---
+
+## 13. `unknown argument: --port`
+
+**现象**
+
+```
+unknown argument: --port
+strata generate --pack DIR --tokens "1,2,3" [options]
+```
+
+**原因**：引擎二进制本身不监听端口，8081 是 `strata launch` 的服务层提供的。
+直接调 `strata --serve --port 8081` 一定失败。
+
+**修法**：走启动器：
+
+```bash
+strata launch --model-path /content/cpl/weights --model q2_0 \
+  --context 1048576 --port 8081 --access local --yes --no-tui
+```
+
+注意启动器会复用 `Strata-Data/packs/<模型名>` 下的包，换过权重时要先覆盖那份包。
+
+---
+
+## 14. 磁盘预检误报"不够"
+
+**现象**：权重已经下完 62 GB，重跑仍然报 `磁盘不够：要 66.4 GB，只剩 68 GB`。
+
+**原因**：预检按总量算，没扣掉已经存在的文件。断点续传场景下这是错的。
+
+**修法**：只统计"缺失字节数"：
+
+```python
+missing = sum(size - min(have, size) for name, size in files if have != size)
+```
+
+缺额为 0 就直接跳过下载，不重下也不报错。

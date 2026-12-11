@@ -38,12 +38,20 @@ def ssh(session: str, command: str, timeout: int = 120) -> str:
 
 
 def run_background(session: str, script: str, log: str) -> None:
-    """把一段脚本扔到后台，立即返回。"""
-    ssh(
+    """把一段脚本扔到后台，立即返回。
+
+    必须用 setsid 把子进程放进新会话：只用 `nohup ... &` 时，后台任务仍挂着
+    继承来的通道，ssh 会一直等到它跑完（实测下载阶段被本地 120s 超时打断）。
+    """
+    out = ssh(
         session,
-        f"mkdir -p {WORKDIR} && "
-        f"nohup bash -c {shlex.quote(script)} > {log} 2>&1 < /dev/null &",
+        f"mkdir -p {WORKDIR}; "
+        f"setsid bash -c {shlex.quote(script)} > {log} 2>&1 < /dev/null & "
+        f"echo LAUNCHED",
+        timeout=60,
     )
+    if "LAUNCHED" not in out:
+        raise RemoteError(f"后台任务没能启动：{out[:400]}")
 
 
 def wait_for_marker(
@@ -77,6 +85,26 @@ def pick_port(session: str, preferred: int) -> int:
         if port_free(session, port):
             return port
     raise RemoteError(f"{preferred}-{preferred + 19} 全被占用")
+
+
+def wait_http(session: str, port: int, timeout: int = 1800, interval: int = 10) -> str:
+    """等远端服务真的能应答 /v1/models。
+
+    比日志哨兵可靠：日志里出现 "serve:" 时模型可能还没加载完。
+    """
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        last = ssh(
+            session,
+            f"curl -s -m 4 http://127.0.0.1:{port}/v1/models || true",
+            timeout=30,
+        )
+        if '"object"' in last and '"data"' in last:
+            return last
+        time.sleep(interval)
+    tail = ssh(session, f"tail -c 1500 {WORKDIR}/serve.log 2>/dev/null || true")
+    raise RemoteError(f"服务 {timeout}s 内没起来。日志尾部：\n{tail}")
 
 
 def disk_free_gb(session: str) -> float:

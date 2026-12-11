@@ -151,6 +151,7 @@ def cmd_up(
 
         st.advance("packing")
         pack_dir = models.pack(session, p)
+        models.install_pack(session, pack_dir)
         typer.echo("原生包就绪")
 
         st.advance("serving")
@@ -158,12 +159,11 @@ def cmd_up(
         st.remote_port = port
         remote.run_background(
             session,
-            models.serve_script(p, pack_dir, port),
+            models.serve_script(p, f"{remote.WORKDIR}/weights", port),
             f"{remote.WORKDIR}/serve.log",
         )
-        remote.wait_for_marker(
-            session, f"{remote.WORKDIR}/engine.log", "serve:", timeout=1800
-        )
+        remote.wait_http(session, port)
+        typer.echo("服务已就绪")
 
         st.advance("tunneled")
         proc = tunnel.start(session, local_port, port)

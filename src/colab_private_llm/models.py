@@ -11,6 +11,7 @@ import json
 import urllib.request
 
 from . import remote
+from .engine import ENGINE_ROOT
 from .presets import Preset
 
 HF_API = "https://huggingface.co/api/models"
@@ -58,14 +59,40 @@ def download_script(repo: str, files: list[tuple[str, int, str]]) -> str:
     return "\n".join(lines)
 
 
+def _missing_bytes(session: str, files: list[tuple[str, int, str]]) -> int:
+    """还没下完的字节数。断点续传时只算差额，不能按总量预检。"""
+    checks = "; ".join(
+        f'printf "%s %s\\n" {path.split("/")[-1]} '
+        f'"$(stat -c %s {remote.WORKDIR}/weights/{path.split("/")[-1]} 2>/dev/null || echo 0)"'
+        for path, _, _ in files
+    )
+    out = remote.ssh(session, f"mkdir -p {remote.WORKDIR}/weights; {checks}")
+    present = {}
+    for line in out.strip().splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].isdigit():
+            present[parts[0]] = int(parts[1])
+
+    missing = 0
+    for path, size, _ in files:
+        name = path.split("/")[-1]
+        have = present.get(name, 0)
+        if have != size:
+            missing += size - min(have, size)
+    return missing
+
+
 def download(session: str, preset: Preset) -> None:
     files = _hf_files(preset.repo, preset.include)
-    total = sum(size for _, size, _ in files) / 1e9
+    missing_gb = _missing_bytes(session, files) / 1e9
     free = remote.disk_free_gb(session)
-    if total * 1.05 > free:
+    if missing_gb * 1.05 > free:
         raise remote.RemoteError(
-            f"磁盘不够：要 {total:.1f} GB，只剩 {free:.0f} GB。换小一档预设或先清理。"
+            f"磁盘不够：还要下 {missing_gb:.1f} GB，只剩 {free:.0f} GB。"
+            "换小一档预设或先清理。"
         )
+    if missing_gb == 0:
+        return  # 已经齐了，不重下
 
     remote.run_background(
         session, download_script(preset.repo, files),
@@ -106,18 +133,35 @@ def pack(session: str, preset: Preset) -> str:
     return f"{remote.WORKDIR}/pack"
 
 
-def serve_script(preset: Preset, pack_dir: str, port: int) -> str:
-    """起服务。--context 直接给到上限，KV 在稀疏注意力下几乎不占显存。"""
-    w = f"{remote.WORKDIR}/weights"
+PACKS_DIR = "/root/.local/share/strata/Strata-data/packs"
+
+
+def install_pack(session: str, pack_dir: str, model_key: str = "q2_0") -> None:
+    """把自建的包放到启动器会复用的位置。
+
+    启动器按模型名索引包（packs/q2_0），换过权重时旧包偏移对不上，
+    所以这里直接覆盖成跟当前权重配套的那一份。
+    """
+    remote.ssh(
+        session,
+        f"rm -rf {PACKS_DIR}/{model_key} && mkdir -p {PACKS_DIR} "
+        f"&& cp -a {pack_dir} {PACKS_DIR}/{model_key}",
+        timeout=300,
+    )
+
+
+def serve_script(preset: Preset, weights_dir: str, port: int) -> str:
+    """起服务。
+
+    注意：引擎二进制本身不接受 --port，监听端口由 `strata launch` 的服务层提供。
+    直接调引擎会报 `unknown argument: --port`。
+    """
     return (
         f"set -e; cd {remote.WORKDIR}; "
-        f"shards=$(ls {w}/*.gguf | sort); "
-        f"native=$(echo \"$shards\" | sed -n 1p); "
-        f"ple=$(echo \"$shards\" | sed -n 2p); "
-        f"engine=$(ls -1d {remote.ENGINE_ROOT}/*-linux-x86_64-cuda-* | sort -V | tail -1)/strata; "
-        f"nohup \"$engine\" --serve --pack {pack_dir} --native \"$native\" "
-        f"--ple-gguf \"$ple\" --max-context {preset.context} "
-        f"--port {port} --expert-cache auto --prefill auto --vision "
-        f"--vram-reserve-mib 2048 > {remote.WORKDIR}/engine.log 2>&1 < /dev/null & "
-        f"echo SERVE_STARTED"
+        f"STRATA_UPDATE_CHECK=0 STRATA_CUDA=12 "
+        f"/root/.local/bin/strata launch --model-path {weights_dir} "
+        f"--model q2_0 --context {preset.context} "
+        f"--port {port} --access local --yes --no-tui "
+        f"> {remote.WORKDIR}/serve.log 2>&1 < /dev/null; "
+        f"echo SERVE_EXITED"
     )
