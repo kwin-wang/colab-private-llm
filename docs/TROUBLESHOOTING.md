@@ -298,3 +298,23 @@ cpl logs -s engine           # 引擎内部：吞吐、专家缓存命中率
 cpl logs -s download         # 下载
 cpl logs -f                  # 持续刷新
 ```
+
+---
+
+## 16. `cpl status` 说 failed，但服务明明是好的
+
+**现象**：接口能正常返回，`cpl status` 却显示 `failed · 等待 serve: 超时`。
+
+**原因**：早期一次 `cpl up` 在后台没退出，30 分钟后超时，把已经成功的状态覆盖成失败。
+两个进程同时写同一个 `state.json`，后写的赢。
+
+**修法**：
+
+- 部署期加文件锁（`fcntl.flock`），第二个 `cpl up` 直接报"另一个 cpl 正在部署"。
+- 落盘前检查 `owner_pid`，已经写成 `ready`/`stopped` 的状态不被别的进程覆盖。
+
+状态被写坏时，按实际服务校正即可：
+
+```bash
+curl -s http://127.0.0.1:8081/v1/models | jq '.data[0].id'
+```

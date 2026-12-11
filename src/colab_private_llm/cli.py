@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 
@@ -153,7 +154,13 @@ def cmd_up(
         if input().strip().lower() not in ("y", "yes"):
             raise typer.Exit("已取消。")
 
+    try:
+        lock = state.acquire_lock()
+    except state.Busy as exc:
+        raise typer.Exit(str(exc))
+
     st = state.State.load()
+    st.owner_pid = os.getpid()
     st.preset, st.session = p.name, session
     st.remote_port, st.local_port = p.remote_port, local_port
     st.save()
@@ -198,7 +205,7 @@ def cmd_up(
         st.pid = proc.pid
 
         result = tunnel.smoke(local_port, st.model_id)
-        st.advance("ready", f"{st.model_id}")
+        state.advance_if_owner(st, "ready", st.model_id)
         typer.echo(
             f"\n可用：http://127.0.0.1:{local_port}/v1\n"
             f"模型：{st.model_id}  上下文：{st.context:,}\n"
@@ -206,7 +213,7 @@ def cmd_up(
             f"收工记得 cpl down。"
         )
     except (RuntimeError, remote.RemoteError, OSError) as exc:
-        st.advance("failed", str(exc)[:200])
+        state.advance_if_owner(st, "failed", str(exc)[:200])
         typer.echo(f"\n失败：{exc}", err=True)
         typer.echo("现场保留，修好后重跑 cpl up 会从断点继续。", err=True)
         raise typer.Exit(1)

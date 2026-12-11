@@ -41,6 +41,7 @@ class State:
     model_id: str = ""
     context: int = 0
     pid: int = 0
+    owner_pid: int = 0
 
     def save(self) -> None:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -74,6 +75,45 @@ class State:
 
 def reset() -> None:
     STATE_FILE.unlink(missing_ok=True)
+
+
+LOCK_FILE = STATE_DIR / "lock"
+
+
+class Busy(RuntimeError):
+    """另一个 cpl 进程正持有锁。"""
+
+
+def acquire_lock() -> "object":
+    """拿部署锁，防止两个 cpl up 同时跑。
+
+    没有锁的时候踩过一次：一个早期 up 在后台超时，把已经成功的状态覆盖成 failed，
+    `cpl status` 于是说谎。锁解决并发，下面的 `advance_if_owner` 解决覆盖。
+    """
+    import fcntl
+
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    handle = LOCK_FILE.open("w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise Busy("另一个 cpl 正在部署，等它结束或先 cpl down") from None
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
+
+
+def advance_if_owner(state: "State", phase: str, detail: str = "") -> None:
+    """只在状态仍归本进程所有时才落盘。
+
+    判断依据是磁盘上的 owner_pid：别的进程接手过（或已经写过终态），就不覆盖。
+    中间步骤由本进程自己写，owner_pid 一直是自己，所以不会被误跳过。
+    """
+    current = State.load()
+    if current.owner_pid not in (0, os.getpid()) and current.phase in ("ready", "stopped"):
+        return
+    state.advance(phase, detail)
 
 
 def describe(state: State) -> str:
