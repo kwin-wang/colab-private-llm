@@ -280,3 +280,21 @@ missing = sum(size - min(have, size) for name, size in files if have != size)
 ```
 
 缺额为 0 就直接跳过下载，不重下也不报错。
+
+---
+
+## 15. `cpl logs` 看到的是上一次失败的日志
+
+**现象**：服务明明跑着，`cpl logs` 却打出一大段参数帮助文本。
+
+**原因**：日志命令写死了 `engine.log`，而那个文件是早期手工调引擎失败时留下的；
+真正在写的是启动器输出的 `serve.log`，引擎内部日志则在 `~/.local/state/strata/launch/`。
+
+**修法**：按来源解析路径，默认看服务日志：
+
+```bash
+cpl logs                     # 服务启动日志
+cpl logs -s engine           # 引擎内部：吞吐、专家缓存命中率
+cpl logs -s download         # 下载
+cpl logs -f                  # 持续刷新
+```

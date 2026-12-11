@@ -107,6 +107,38 @@ def wait_http(session: str, port: int, timeout: int = 1800, interval: int = 10) 
     raise RemoteError(f"服务 {timeout}s 内没起来。日志尾部：\n{tail}")
 
 
+LOG_FILES = {
+    "serve": f"{WORKDIR}/serve.log",       # 启动器输出：加载进度、端口、就绪
+    "download": f"{WORKDIR}/download.log",  # 权重下载
+    "pack": f"{WORKDIR}/pack.log",         # 原生包构建
+    "install": f"{WORKDIR}/install.log",   # 引擎安装
+}
+
+# 引擎自己的日志由启动器写在 state 目录，按时间取最新一份
+ENGINE_LOG_GLOB = "/root/.local/state/strata/launch/*.engine.log"
+
+
+def log_path(session: str, source: str) -> str:
+    """把来源名解析成远端真实路径。"""
+    if source == "engine":
+        path = ssh(
+            session, f"ls -1t {ENGINE_LOG_GLOB} 2>/dev/null | head -1"
+        ).strip()
+        if not path:
+            raise RemoteError("还没有引擎日志（模型没启动过？）")
+        return path
+    try:
+        return LOG_FILES[source]
+    except KeyError:
+        raise RemoteError(
+            f"未知日志来源 {source!r}，可选：{', '.join(LOG_FILES)}, engine"
+        ) from None
+
+
+def tail(session: str, path: str, lines: int = 60) -> str:
+    return ssh(session, f"tail -n {lines} {path} 2>/dev/null || echo '(还没有内容)'")
+
+
 def disk_free_gb(session: str) -> float:
     out = ssh(session, "df -B1G /content | tail -1 | awk '{print $4}'")
     return float(out.strip() or 0)

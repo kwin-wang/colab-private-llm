@@ -84,12 +84,37 @@ def cmd_status() -> None:
 
 
 @app.command("logs")
-def cmd_logs(lines: int = typer.Option(60, "--lines", "-n")) -> None:
-    """看远端引擎日志尾部。"""
+def cmd_logs(
+    lines: int = typer.Option(60, "--lines", "-n", help="显示末尾多少行"),
+    source: str = typer.Option("serve", "--source", "-s", help="serve|engine|download|pack|install"),
+    follow: bool = typer.Option(False, "--follow", "-f", help="持续刷新，Ctrl-C 退出"),
+) -> None:
+    """看远端日志。默认是服务启动日志。"""
     st = state.State.load()
     if not st.session:
         raise typer.Exit("还没有部署过，先跑 cpl up")
-    typer.echo(remote.ssh(st.session, f"tail -n {lines} {remote.WORKDIR}/engine.log"))
+
+    try:
+        path = remote.log_path(st.session, source)
+    except remote.RemoteError as exc:
+        raise typer.Exit(str(exc))
+
+    if not follow:
+        typer.echo(f"# {path}")
+        typer.echo(remote.tail(st.session, path, lines))
+        return
+
+    typer.echo(f"# {path}（Ctrl-C 退出）")
+    seen = ""
+    try:
+        while True:
+            chunk = remote.tail(st.session, path, lines)
+            if chunk != seen:
+                typer.echo(chunk)
+                seen = chunk
+            time.sleep(3)
+    except KeyboardInterrupt:
+        typer.echo("\n已停止。")
 
 
 @app.command("bench")
