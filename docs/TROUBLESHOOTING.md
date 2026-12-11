@@ -318,3 +318,22 @@ cpl logs -f                  # 持续刷新
 ```bash
 curl -s http://127.0.0.1:8081/v1/models | jq '.data[0].id'
 ```
+
+---
+
+## 17. 换了预设，跑的却还是旧模型
+
+**现象**：`cpl up -p qwen-uncensored` 全流程成功，但模型行为跟原版一模一样。
+
+**原因**：所有预设的权重都下到同一个 `weights/` 目录，打包脚本用
+`ls *.gguf | head -1` 挑第一个分片。字母序里 `...-Q2_0-...` 排在 `...-abliterated-...`
+前面，于是"未审查版"打包的是原版权重。
+
+**修法**：每个预设一个目录 `weights/<preset>/`，下载、校验、打包、启动全部指向它。
+验证办法是看引擎启动行里的 `--native` 路径：
+
+```bash
+cpl logs -s engine | grep "engine started" | tail -1
+```
+
+路径里必须出现你要的那个预设的权重名。

@@ -1,7 +1,7 @@
 """cpl —— 命令行入口。
 
-    cpl plan --preset qwen-fast     只打印方案，零成本
-    cpl up   --preset qwen-fast     全自动部署
+    cpl plan                只打印方案，零成本
+    cpl up                  全自动部署（默认未审查版）
     cpl status / down / logs / bench / presets
 """
 
@@ -19,6 +19,9 @@ from .presets import GPU_TIERS, PRESETS, get, recommend
 
 app = typer.Typer(add_completion=False, help="一条命令把 Colab 变成你的私人模型服务器")
 
+# 默认部署未审查版；要原版就显式 -p qwen-fast
+DEFAULT_PRESET = "qwen-uncensored"
+
 
 # ---------------------------------------------------------------- 只读命令
 
@@ -35,7 +38,7 @@ def cmd_presets() -> None:
 
 
 @app.command("plan")
-def cmd_plan(preset: str = typer.Option("qwen-fast", "--preset", "-p")) -> None:
+def cmd_plan(preset: str = typer.Option(DEFAULT_PRESET, "--preset", "-p")) -> None:
     """打印将要做什么，不创建实例、不产生费用。"""
     p = get(preset)
     tier = GPU_TIERS[p.gpu]
@@ -133,7 +136,7 @@ def cmd_bench() -> None:
 
 @app.command("up")
 def cmd_up(
-    preset: str = typer.Option("qwen-fast", "--preset", "-p"),
+    preset: str = typer.Option(DEFAULT_PRESET, "--preset", "-p"),
     session: str = typer.Option("", "--session", "-s", help="默认 cpl-<preset>"),
     local_port: int = typer.Option(0, "--local-port", help="默认跟远端一致"),
     yes: bool = typer.Option(False, "--yes", "-y", help="跳过确认"),
@@ -191,7 +194,7 @@ def cmd_up(
         st.remote_port = port
         remote.run_background(
             session,
-            models.serve_script(p, f"{remote.WORKDIR}/weights", port),
+            models.serve_script(p, models.weights_dir(p.name), port),
             f"{remote.WORKDIR}/serve.log",
         )
         remote.wait_http(session, port)

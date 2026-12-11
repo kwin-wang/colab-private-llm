@@ -17,6 +17,15 @@ from .presets import Preset
 HF_API = "https://huggingface.co/api/models"
 
 
+def weights_dir(preset_name: str) -> str:
+    """每个预设一个目录。
+
+    混在一起出过一次事：`ls *.gguf | head -1` 按字母序把原版排在 abliterated 前面，
+    于是"未审查版"实际打包的是原版权重。目录隔离之后不会再串。
+    """
+    return f"{remote.WORKDIR}/weights/{preset_name}"
+
+
 def _hf_files(repo: str, include: str) -> list[tuple[str, int, str]]:
     """列出要下载的文件：(路径, 字节数, sha256)。"""
     with urllib.request.urlopen(f"{HF_API}/{repo}", timeout=20) as r:
@@ -39,10 +48,10 @@ def _hf_files(repo: str, include: str) -> list[tuple[str, int, str]]:
     return picked
 
 
-def download_script(repo: str, files: list[tuple[str, int, str]]) -> str:
+def download_script(repo: str, preset: str, files: list[tuple[str, int, str]]) -> str:
     """生成远端下载脚本：每个文件独立续传 + 尺寸校验，最后打哨兵。"""
-    lines = ["set -u", f"mkdir -p {remote.WORKDIR}/weights",
-             f"cd {remote.WORKDIR}/weights", "rc=0"]
+    lines = ["set -u", f"mkdir -p {weights_dir(preset)}",
+             f"cd {weights_dir(preset)}", "rc=0"]
     for path, size, _sha in files:
         name = path.split("/")[-1]
         url = f"https://huggingface.co/{repo}/resolve/main/{path}"
@@ -59,14 +68,14 @@ def download_script(repo: str, files: list[tuple[str, int, str]]) -> str:
     return "\n".join(lines)
 
 
-def _missing_bytes(session: str, files: list[tuple[str, int, str]]) -> int:
+def _missing_bytes(session: str, preset: str, files: list[tuple[str, int, str]]) -> int:
     """还没下完的字节数。断点续传时只算差额，不能按总量预检。"""
     checks = "; ".join(
         f'printf "%s %s\\n" {path.split("/")[-1]} '
-        f'"$(stat -c %s {remote.WORKDIR}/weights/{path.split("/")[-1]} 2>/dev/null || echo 0)"'
+        f'"$(stat -c %s {remote.WORKDIR}/weights/{preset}/{path.split("/")[-1]} 2>/dev/null || echo 0)"'
         for path, _, _ in files
     )
-    out = remote.ssh(session, f"mkdir -p {remote.WORKDIR}/weights; {checks}")
+    out = remote.ssh(session, f"mkdir -p {weights_dir(preset)}; {checks}")
     present = {}
     for line in out.strip().splitlines():
         parts = line.split()
@@ -84,7 +93,7 @@ def _missing_bytes(session: str, files: list[tuple[str, int, str]]) -> int:
 
 def download(session: str, preset: Preset) -> None:
     files = _hf_files(preset.repo, preset.include)
-    missing_gb = _missing_bytes(session, files) / 1e9
+    missing_gb = _missing_bytes(session, preset.name, files) / 1e9
     free = remote.disk_free_gb(session)
     if missing_gb * 1.05 > free:
         raise remote.RemoteError(
@@ -95,7 +104,7 @@ def download(session: str, preset: Preset) -> None:
         return  # 已经齐了，不重下
 
     remote.run_background(
-        session, download_script(preset.repo, files),
+        session, download_script(preset.repo, preset.name, files),
         f"{remote.WORKDIR}/download.log",
     )
     tail = remote.wait_for_marker(
@@ -117,11 +126,11 @@ def pack(session: str, preset: Preset) -> str:
     if not version_dir:
         raise remote.RemoteError("找不到 Strata Terminal 目录")
 
-    first = f"{remote.WORKDIR}/weights"
+    wdir = weights_dir(preset.name)
     script = (
         f"set -e; cd {version_dir}; "
         f"./python/bin/python3 -m pip install -q gguf numpy regex; "
-        f"first=$(ls {first}/*.gguf | head -1); "
+        f"first=$(ls {wdir}/*.gguf | head -1); "
         f"./python/bin/python3 tools/iq_pack.py "
         f"--gguf \"$first\" --compat-bf16 --out {remote.WORKDIR}/pack; "
         f"echo PACK_DONE"
@@ -150,7 +159,7 @@ def install_pack(session: str, pack_dir: str, model_key: str = "q2_0") -> None:
     )
 
 
-def serve_script(preset: Preset, weights_dir: str, port: int) -> str:
+def serve_script(preset: Preset, wdir: str, port: int) -> str:
     """起服务。
 
     注意：引擎二进制本身不接受 --port，监听端口由 `strata launch` 的服务层提供。
@@ -159,7 +168,7 @@ def serve_script(preset: Preset, weights_dir: str, port: int) -> str:
     return (
         f"set -e; cd {remote.WORKDIR}; "
         f"STRATA_UPDATE_CHECK=0 STRATA_CUDA=12 "
-        f"/root/.local/bin/strata launch --model-path {weights_dir} "
+        f"/root/.local/bin/strata launch --model-path {wdir} "
         f"--model q2_0 --context {preset.context} "
         f"--port {port} --access local --yes --no-tui "
         f"> {remote.WORKDIR}/serve.log 2>&1 < /dev/null; "
