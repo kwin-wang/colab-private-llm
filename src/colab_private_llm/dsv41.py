@@ -60,29 +60,33 @@ def _ggufs(session: str, wdir: str) -> list[str]:
     return [p.strip() for p in listing.splitlines() if p.strip()]
 
 
-def _split(session: str, wdir: str) -> tuple[list[str], str, str]:
-    """分成 (模型分片, Engram 文件, Engram 元数据)。
+def _split(session: str, wdir: str) -> tuple[list[str], str, str, str]:
+    """分成 (模型分片, Engram 文件, Engram 元数据, 草稿模型)。
 
     Engram 和元数据必须显式排除，否则会被当成模型分片传给转包工具。
     """
     paths = _ggufs(session, wdir)
-    shards = [p for p in paths if "Engram" not in p and "UD-Q8_K_XL" not in p]
+    # 草稿模型和 Engram、元数据都不是模型分片，混进去会让转包工具解析错
+    skip = ("Engram", "UD-Q8_K_XL", "dspark")
+    shards = [p for p in paths if not any(k in p for k in skip)]
     engram = [p for p in paths if "Engram" in p]
     meta = [p for p in paths if "UD-Q8_K_XL" in p]
     if not shards or not engram or not meta:
         raise remote.RemoteError(
             f"权重不全：模型分片 {len(shards)}、Engram {len(engram)}、元数据 {len(meta)}"
         )
-    return shards, engram[0], meta[0]
+    drafter = [p for p in paths if "dspark" in p]
+    return shards, engram[0], meta[0], (drafter[0] if drafter else "")
 
 
 def pack_script(session: str, wdir: str) -> str:
-    shards, engram, meta = _split(session, wdir)
+    shards, engram, meta, drafter = _split(session, wdir)
+    dspark = f"--dspark-gguf {drafter} " if drafter else ""
     return (
         f"set -e; cd {SOURCE_DIR}; "
         f"python3 tools/dsv41/pack_gguf.py --model {wdir} "
         f"--shards {' '.join(shards)} "
-        f"--engram {engram} --engram-meta {meta} --out {PACK_DIR}; "
+        f"--engram {engram} --engram-meta {meta} {dspark}--out {PACK_DIR}; "
         f"echo DSV41_PACK_DONE"
     )
 

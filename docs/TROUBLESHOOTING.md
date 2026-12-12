@@ -457,3 +457,23 @@ strata: this update source is older than the one already accepted on this comput
 ① 按提示删掉 `~/.local/share/strata/components/.updates/state.json`；
 ② 更好：**根本不用降级装终端**。编译和转包只需要 v0.2.13 的**源码**
 （`tools/dsv41/` 和 `serve/` 都在源码里），拉 tar 包解压即可。
+
+---
+
+## 25. 加了投机解码反而更慢
+
+**现象**：下载了 8 GB 的 DSpark 草稿模型、打进包里，速度没有提升。
+
+**原因**：引擎在启动时就判断过并拒绝加载，日志里写得很直白：
+
+```
+ds4: DSpark not loaded: the routed experts (115 GB) are far more than the GPU holds (41 GB),
+where its verify rounds read 3.3x a token's bytes and gain nothing (--dspark on loads it anyway)
+```
+
+投机解码靠"草稿 + 批量验证"省时间，但验证轮要按 3.3 倍读盘。
+当模型是**磁盘瓶颈**（专家放不进显存）时，多读的字节吃掉了省下的时间，
+净收益为负——所以 `--dspark auto` 不加载它。`--dspark on` 能强制加载，但会更慢。
+
+**结论**：这不是故障，是正确判断。草稿模型只在专家能驻留显存时才值得用
+（例如 80 GiB 卡）。排错时先看引擎日志里的这一行，别急着怀疑配置。

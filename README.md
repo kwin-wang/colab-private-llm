@@ -75,7 +75,7 @@ cpl down
 | `qwen4-uncensored` | Qwen4-35B-A3B Uncensored `Q4_K_M` | 38.6 GB | A100 40G | 49–98 tok/s，512K 上下文 |
 | `qwen4-quality` | Qwen4-35B-A3B Uncensored `Q6_K` | 54.1 GB | A100 80G | 未实测 |
 | `qwen-quality` | Qwen3.8-Flash-Next `IQ3_XXS` | 75.8 GB | A100 80G | 未实测 |
-| `deepseek-max` | DeepSeek V4.1 Flash Uncensored `IQ1_M` | 232 GB | A100 40G 起 | 1.5–2 tok/s，1M 上下文 |
+| `deepseek-max` | DeepSeek V4.1 Flash Uncensored `IQ1_M` | 240 GB | A100 80G | 2–11 tok/s（看缓存热度），1M 上下文 |
 
 速度是 40 GiB A100、短提示、无思考模式下的实测值。
 

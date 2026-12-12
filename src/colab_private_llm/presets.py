@@ -136,8 +136,10 @@ PRESETS: dict[str, Preset] = {
             ("ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "*Engram*"),
             # Engram 的哈希参数只在 unsloth 的首片里，转包时要用（5.8 MB）
             ("unsloth/DeepSeek-V4.1-Flash-1017-GGUF", "UD-Q8_K_XL/*00001*"),
+            # DSpark 草稿模型（8 GB）：没有它投机解码是关的，实测只有约 1/2 的速度
+            ("unsloth/DeepSeek-V4.1-Flash-1017-GGUF", "*dspark*Q8_0.gguf"),
         ),
-        weights_gb=232.0,
+        weights_gb=240.0,
         gpu="A100-80",
         backend="dsv41",
         context=1_048_576,
