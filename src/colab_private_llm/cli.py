@@ -16,7 +16,7 @@ import typer
 
 from dataclasses import replace
 
-from . import dsv41, engine, llama, models, provision, remote, state, tunnel
+from . import dsv41, engine, llama, models, provision, remote, seppia, state, tunnel
 from .presets import GPU_TIERS, PRESETS, get, recommend
 
 app = typer.Typer(add_completion=False, help="一条命令把 Colab 变成你的私人模型服务器")
@@ -140,24 +140,36 @@ def cmd_bench() -> None:
 # ---------------------------------------------------------------- 有副作用的命令
 
 
-def _prepare_backend(session: str, p) -> None:
-    """按预设把运行时准备好。strata 要装引擎并核对架构；llama 只要解包预编译。"""
-    if p.backend == "llama":
+def _prepare_backend(session: str, p, backend: str) -> str:
+    """按后端把运行时准备好。返回 seppia 用的 sm 值（其它后端为空串）。"""
+    if backend == "seppia":
+        name, _, _ = remote.gpu(session)
+        typer.echo(seppia.LICENSE_NOTICE)
+        return seppia.ensure_built(session, name)
+    if backend == "llama":
         if not llama.installed(session):
             llama.install(session)
         return
-    if p.backend == "dsv41":
+    if backend == "dsv41":
         # DeepSeek 不走发布包：包里的架构不含 sm_80，只能源码编译
         dsv41.ensure_built(session)
-        return
+        return ""
     engine.install(session, p.engine_version)
     name, _, _ = remote.gpu(session)
     engine.ensure_arch(session, name, p.engine_version)
+    return ""
 
 
-def _start_service(session: str, p, port: int) -> None:
-    """起服务。strata 要先建包，llama 直接读 GGUF。"""
-    if p.backend == "llama":
+def _start_service(session: str, p, port: int, backend: str, sm: str = "") -> None:
+    """起服务。strata 要先建包；llama / seppia 直接读 GGUF。"""
+    if backend == "seppia":
+        remote.run_background(
+            session,
+            seppia.serve_script(p, models.weights_dir(p.name), port, sm),
+            f"{remote.WORKDIR}/serve.log",
+        )
+        return
+    if backend == "llama":
         remote.run_background(
             session,
             llama.serve_script(p, models.weights_dir(p.name), port),
@@ -165,7 +177,7 @@ def _start_service(session: str, p, port: int) -> None:
         )
         return
 
-    if p.backend == "dsv41":
+    if backend == "dsv41":
         dsv41.pack(session, models.weights_dir(p.name))
         remote.run_background(
             session,
@@ -189,12 +201,20 @@ def cmd_up(
     session: str = typer.Option("", "--session", "-s", help="默认 cpl-<preset>"),
     local_port: int = typer.Option(0, "--local-port", help="默认跟远端一致"),
     context: int = typer.Option(0, "--context", help="覆盖预设的上下文长度"),
+    backend: str = typer.Option(
+        "", "--backend",
+        help="覆盖预设的运行时：strata|llama|dsv41|seppia（seppia 见许可证说明）",
+    ),
     yes: bool = typer.Option(False, "--yes", "-y", help="跳过确认"),
 ) -> None:
     """申请实例 → 装运行时 → 下权重 → 起服务 → 建隧道 → 冒烟。"""
     p = get(preset)
     if context:
         p = replace(p, context=context)
+    chosen = backend or p.backend
+    if chosen not in ("strata", "llama", "dsv41", "seppia"):
+        raise typer.Exit(f"未知后端 {chosen!r}：可选 strata|llama|dsv41|seppia")
+    p = replace(p, backend=chosen)
     tier = GPU_TIERS[p.gpu]
     session = session or f"cpl-{p.name}"
     local_port = local_port or p.remote_port
@@ -228,7 +248,7 @@ def cmd_up(
         typer.echo(f"实例就绪：{name}（{total} MiB）")
 
         st.advance("provisioning", f"准备运行时（{p.backend}）")
-        _prepare_backend(session, p)
+        sm = _prepare_backend(session, p, p.backend)
         typer.echo(f"运行时就绪（{p.backend}）")
 
         st.advance("downloading")
@@ -238,7 +258,7 @@ def cmd_up(
         st.advance("serving")
         port = remote.pick_port(session, p.remote_port)
         st.remote_port = port
-        _start_service(session, p, port)
+        _start_service(session, p, port, p.backend, sm)
         remote.wait_http(session, port)
         typer.echo("服务已就绪")
 

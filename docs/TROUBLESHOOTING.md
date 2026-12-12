@@ -494,3 +494,35 @@ where its verify rounds read 3.3x a token's bytes and gain nothing (--dspark on 
 
 **修法**：跳过 `[colab]` 这一种前缀。解析逻辑拆成了纯函数 `parse_sessions()`，
 配了三个测试覆盖（空列表、真实会话、提示与真实会话混排）。
+
+---
+
+## 27. seppia：`tensor per_layer_token_embd.weight has unsupported ggml_type 3`
+
+**现象**：用 seppia 加载 AtomicChat 的 `AD-IQ4_XS` 权重，启动即失败：
+
+```
+seppia bench: gguf ...-00002-of-00002.gguf:
+  tensor per_layer_token_embd.weight has unsupported ggml_type 3
+```
+
+**原因**：ggml type 3 是 **Q4_1**。这个仓库把 Qwen4 的 n-gram 表
+（`per_layer_token_embd`，第二分片）存成了 Q4_1，而 seppia 的 PLE 加载器只认
+部分类型。同仓库的 `AD-Q4_K_M` 和 unsloth 的 `UD-IQ4_XS` 用的类型可以读。
+
+**修法**：换量化档。要在 seppia 上跑未审查版，目前只能用 `AD-Q4_K_M`。
+
+---
+
+## 28. seppia 在 40 GiB 卡上速度随上下文骤降
+
+**现象**：同一个未审查模型，8K 上下文 181 tok/s，64K 只剩 113 tok/s，TTFT 从 178 ms 涨到 323 ms。
+
+**原因**：38.6 GB 权重已经吃掉大部分显存，KV 再大就挤不下。日志里能看到：
+
+```
+[strata:perf:warn] tier_lru_evict(x11: host KV parking evicted LRU conversation)
+```
+
+**修法**：把上下文调到和显存匹配的量级。`qwen4-uncensored` 预设已按实测把默认值
+从 262,144 改成 32,768。要更大上下文，换更小的量化档（如 `UD-IQ4_XS` 31 GB）。

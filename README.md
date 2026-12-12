@@ -81,7 +81,9 @@ cpl down
 
 预设分三个运行时：`strata`（Qwen 主路径）、`llama`（Strata 原生专家路径不认的量化档）、
 `dsv41`（DeepSeek 专用引擎，发布包不含 A100 的 sm_80，需源码编译）。
-`cpl plan` 会把运行时打出来。
+`cpl plan` 会把运行时打出来。`cpl up --backend seppia` 可以切到第三方引擎
+（[实测快 2–3 倍，1M 上下文只占 20 GB](docs/SEPPIA_EVAL.md)，但许可证是 BUSL-1.1，
+不随本项目分发）。
 
 `deepseek-max` 是唯一不进推荐列表的预设：它**能跑**，但在 40 GiB 卡上预填充只有约
 21 tok/s（专家权重从磁盘读），100K 上下文的提示要等一个多小时。要它就用

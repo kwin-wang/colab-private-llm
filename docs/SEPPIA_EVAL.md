@@ -67,6 +67,43 @@ UD-IQ4_XS 更小，llama.cpp 换过去可能会快一些，所以 2.0× 应视�
 | **测量** | 以上是单次运行，不是多次中位数 |
 | **商用** | 若把本项目做成服务，seppia 部分要单独授权 |
 
+## 未审查版（AtomicChat）的兼容性
+
+用户关心的那个 Uncensored 仓库，实测结果分三档：
+
+| 权重 | 结果 |
+|---|---|
+| `AD-Q4_K_M`（38.6 GB） | ✅ 能跑，但慢一些（见下） |
+| `AD-IQ4_XS`（35.4 GB） | ❌ **不支持** |
+| unsloth `UD-IQ4_XS`（31 GB，非未审查） | ✅ 最快 |
+
+**`AD-IQ4_XS` 失败的原因很具体：**
+
+```
+seppia bench: gguf ...-00002-of-00002.gguf:
+  tensor per_layer_token_embd.weight has unsupported ggml_type 3
+```
+
+AtomicChat 把 n-gram 表（`per_layer_token_embd`）存成 **Q4_1**（ggml type 3），
+seppia 的 PLE 加载器不认这个类型。unsloth 和 AtomicChat 的 Q4_K_M 用的是别的类型，
+所以能读。
+
+**`AD-Q4_K_M` 的速度随上下文变化很大**（38.6 GB 权重在 40 GiB 卡上，KV 挤显存）：
+
+| 上下文 | all short+code | TTFT 中位 |
+|---:|---:|---:|
+| 8,192 | **181.4 tok/s** | 178 ms |
+| 32,768 | 约 217–247 tok/s（本地实测） | — |
+| 65,536 | 113.5 tok/s | 323 ms |
+
+64K 时日志出现 `tier_lru_evict(x11: host KV parking evicted LRU conversation)`，
+说明显存已经吃紧到开始驱逐 KV。
+
+因此 `qwen4-uncensored` 预设的默认上下文从 262,144 调到了 **32,768**。
+
+**结论**：想要「未审查 + 最快」，目前没有现成组合——
+未审查仓库里最快的可用档是 `AD-Q4_K_M`，速度约为未审查的 `UD-IQ4_XS` 的 60–70%。
+
 ## 建议
 
 **值得作为可选后端接进来**，但不要设成默认：

@@ -109,8 +109,10 @@ PRESETS: dict[str, Preset] = {
         gpu="A100",
         backend="llama",
         alias="qwen4-35b-a3b-uncensored",
-        context=262_144,
-        expected_tps="49-63 tok/s",
+        # 实测：38.6 GB 权重在 40 GiB 卡上，上下文越大 KV 越挤显存。
+        # seppia 后端下 8K→181 tok/s、64K→113 tok/s，所以默认给 32K。
+        context=32_768,
+        expected_tps="98 tok/s（llama）/ 181 tok/s（seppia@32K）",
         review="abliterated（无内置护栏）",
     ),
     "qwen4-quality": Preset(
