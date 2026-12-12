@@ -16,7 +16,7 @@ import typer
 
 from dataclasses import replace
 
-from . import engine, llama, models, provision, remote, state, tunnel
+from . import dsv41, engine, llama, models, provision, remote, state, tunnel
 from .presets import GPU_TIERS, PRESETS, get, recommend
 
 app = typer.Typer(add_completion=False, help="一条命令把 Colab 变成你的私人模型服务器")
@@ -146,6 +146,10 @@ def _prepare_backend(session: str, p) -> None:
         if not llama.installed(session):
             llama.install(session)
         return
+    if p.backend == "dsv41":
+        # DeepSeek 不走发布包：包里的架构不含 sm_80，只能源码编译
+        dsv41.ensure_built(session)
+        return
     engine.install(session, p.engine_version)
     name, _, _ = remote.gpu(session)
     engine.ensure_arch(session, name, p.engine_version)
@@ -157,6 +161,15 @@ def _start_service(session: str, p, port: int) -> None:
         remote.run_background(
             session,
             llama.serve_script(p, models.weights_dir(p.name), port),
+            f"{remote.WORKDIR}/serve.log",
+        )
+        return
+
+    if p.backend == "dsv41":
+        dsv41.pack(session, models.weights_dir(p.name))
+        remote.run_background(
+            session,
+            dsv41.serve_script(p, models.weights_dir(p.name), port),
             f"{remote.WORKDIR}/serve.log",
         )
         return

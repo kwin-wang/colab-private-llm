@@ -393,3 +393,67 @@ strata generate: native experts: expert geometry is not whole blocks
 ```bash
 pkill -f "llama[-]server"
 ```
+
+---
+
+## 22. 新版终端拒绝 DeepSeek
+
+**现象**：服务层一起来就退出：
+
+```
+[strata] this config runs a DeepSeek model (engine strata-dsv41).
+This version of Strata no longer runs DeepSeek models, so the server stops here.
+```
+
+**原因**：v0.2.14 起 Strata 移除了 DeepSeek 支持，新版 `serve/server.py` 里
+有一道主动拦截。引擎本身（v0.2.13 编译出来的 `strata-dsv41`）是好的，
+是新版服务层不让它跑。
+
+**修法**：服务层改用 v0.2.13 源码里的那份：
+
+```bash
+terminal/python/bin/python3 <src-v0.2.13>/serve/server.py \
+  --engine strata --config cfg.json --port 8081
+```
+
+配置里的 `exe` 指向自己编译的 `strata-dsv41` 即可。
+
+---
+
+## 23. DSV41 的开关和 Qwen 引擎不是一套
+
+**现象**：服务起不来，引擎只打印一大段用法，第一行是：
+
+```
+unknown option --expert-cache
+```
+
+**原因**：两个引擎的参数集不同。Qwen 引擎有 `--expert-cache auto` / `--prefill auto`，
+DSV41 没有；DSV41 用的是 `--expert-profile` / `--prefill-chunk` / `--ssd-cache`。
+多传一个不存在的开关，整条命令就被拒。
+
+**修法**：DSV41 只留实测存在的开关：
+
+```json
+["--pack", "<pack>", "--serve", "--max-context", "1048576", "--dspark", "auto"]
+```
+
+排错办法是看引擎日志的前几行——`unknown option X` 会直接点名。
+
+---
+
+## 24. v0.2.13 装不上：feed 被拒
+
+**现象**
+
+```
+strata: this update source is older than the one already accepted on this computer
+(its sequence is 124, the accepted one is 154; refusing a replayed feed).
+```
+
+**原因**：这台机器上装过更新的版本，安装器记住的 feed 序号更高，默认拒绝回退。
+
+**修法**：两条路——
+① 按提示删掉 `~/.local/share/strata/components/.updates/state.json`；
+② 更好：**根本不用降级装终端**。编译和转包只需要 v0.2.13 的**源码**
+（`tools/dsv41/` 和 `serve/` 都在源码里），拉 tar 包解压即可。

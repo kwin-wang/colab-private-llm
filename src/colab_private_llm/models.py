@@ -59,8 +59,12 @@ def download_script(repo: str, preset: str, files: list[tuple[str, int, str]]) -
     lines = ["set -u", f"mkdir -p {weights_dir(preset)}",
              f"cd {weights_dir(preset)}", "rc=0"]
     for path, size, _sha in files:
-        name = path.split("/")[-1]
-        url = f"https://huggingface.co/{repo}/resolve/main/{path}"
+        name = _name_of(path)
+        if "::" in path:
+            other_repo, other_path = path.split("::", 1)
+            url = f"https://huggingface.co/{other_repo}/resolve/main/{other_path}"
+        else:
+            url = f"https://huggingface.co/{repo}/resolve/main/{path}"
         lines.append(
             f'if [ "$(stat -c %s {name} 2>/dev/null || echo 0)" != "{size}" ]; then\n'
             f"  curl -fLsS --retry 4 --retry-delay 3 --connect-timeout 20 -C - "
@@ -77,8 +81,9 @@ def download_script(repo: str, preset: str, files: list[tuple[str, int, str]]) -
 def _missing_bytes(session: str, preset: str, files: list[tuple[str, int, str]]) -> int:
     """还没下完的字节数。断点续传时只算差额，不能按总量预检。"""
     checks = "; ".join(
-        f'printf "%s %s\\n" {path.split("/")[-1]} '
-        f'"$(stat -c %s {remote.WORKDIR}/weights/{preset}/{path.split("/")[-1]} 2>/dev/null || echo 0)"'
+        f'printf "%s %s\\n" {_name_of(path)} '
+        f'"$(stat -c %s {remote.WORKDIR}/weights/{preset}/{_name_of(path)} '
+        f'2>/dev/null || echo 0)"'
         for path, _, _ in files
     )
     out = remote.ssh(session, f"mkdir -p {weights_dir(preset)}; {checks}")
@@ -90,15 +95,28 @@ def _missing_bytes(session: str, preset: str, files: list[tuple[str, int, str]])
 
     missing = 0
     for path, size, _ in files:
-        name = path.split("/")[-1]
-        have = present.get(name, 0)
+        have = present.get(_name_of(path), 0)
         if have != size:
             missing += size - min(have, size)
     return missing
 
 
-def download(session: str, preset: Preset) -> None:
+def all_files(preset: Preset) -> list[tuple[str, int, str]]:
+    """主仓库 + 额外源的文件清单。额外源的文件按原名落在同一个目录。"""
     files = _hf_files(preset.repo, preset.include)
+    for repo, include in preset.extra:
+        for path, size, sha in _hf_files(repo, include):
+            files.append((f"{repo}::{path}", size, sha))
+    return files
+
+
+def _name_of(path: str) -> str:
+    """清单里的路径 -> 落盘文件名。跨仓库的用 <repo>::<path> 标记。"""
+    return path.split("::", 1)[1].split("/")[-1] if "::" in path else path.split("/")[-1]
+
+
+def download(session: str, preset: Preset) -> None:
+    files = all_files(preset)
     missing_gb = _missing_bytes(session, preset.name, files) / 1e9
     free = remote.disk_free_gb(session)
     if missing_gb * 1.05 > free:

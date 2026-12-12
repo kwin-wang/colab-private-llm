@@ -47,6 +47,8 @@ class Preset:
     backend: str = "strata"
     # llama.cpp 后端的别名，给客户端一个稳定的模型 id
     alias: str = ""
+    # 额外的下载源：(仓库, 匹配串)。DeepSeek 的 Engram 表在另一个仓库里
+    extra: tuple[tuple[str, str], ...] = ()
 
     def total_disk_gb(self) -> float:
         """权重 + 原生包 + 日志余量。包约占权重的 2%，另留 5 GB 缓冲。"""
@@ -126,12 +128,20 @@ PRESETS: dict[str, Preset] = {
     ),
     "deepseek-max": Preset(
         name="deepseek-max",
-        description="DeepSeek V4.1 Flash IQ1_M，763B 参数；40 GiB 卡上极慢，仅作对照",
+        description="DeepSeek V4.1 Flash Uncensored IQ1_M，763B 参数 / 16B 激活，1M 上下文；40 GiB 上能跑但很慢",
         repo="AtomicChat/DeepSeek-V4.1-Flash-1017-Uncensored-GSQ-RCO-GGUF",
-        include="*IQ1_M*",
-        weights_gb=231.0,
+        include="*IQ1_M-*",
+        # Engram 表（约 111 GB）由 ISTA-DASLab 单独发布，两种权重共用同一份
+        extra=(
+            ("ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "*Engram*"),
+            # Engram 的哈希参数只在 unsloth 的首片里，转包时要用（5.8 MB）
+            ("unsloth/DeepSeek-V4.1-Flash-1017-GGUF", "UD-Q8_K_XL/*00001*"),
+        ),
+        weights_gb=232.0,
         gpu="A100-80",
-        expected_tps="1.5 tok/s @40G",
+        backend="dsv41",
+        context=1_048_576,
+        expected_tps="1.5 tok/s @40G（读盘瓶颈）",
         review="uncensored",
     ),
 }

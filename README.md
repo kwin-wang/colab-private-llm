@@ -75,12 +75,17 @@ cpl down
 | `qwen4-uncensored` | Qwen4-35B-A3B Uncensored `Q4_K_M` | 38.6 GB | A100 40G | 49–98 tok/s，512K 上下文 |
 | `qwen4-quality` | Qwen4-35B-A3B Uncensored `Q6_K` | 54.1 GB | A100 80G | 未实测 |
 | `qwen-quality` | Qwen3.8-Flash-Next `IQ3_XXS` | 75.8 GB | A100 80G | 未实测 |
-| `deepseek-max` | DeepSeek V4.1 Flash `IQ1_M` | 231 GB | A100 80G | 1.5 tok/s @40G（不推荐） |
+| `deepseek-max` | DeepSeek V4.1 Flash Uncensored `IQ1_M` | 232 GB | A100 40G 起 | 1.5–2 tok/s，1M 上下文 |
 
 速度是 40 GiB A100、短提示、无思考模式下的实测值。
 
-预设分两个运行时：Strata 跑得动的走 Strata；它的原生专家路径不认的量化档走 llama.cpp。
+预设分三个运行时：`strata`（Qwen 主路径）、`llama`（Strata 原生专家路径不认的量化档）、
+`dsv41`（DeepSeek 专用引擎，发布包不含 A100 的 sm_80，需源码编译）。
 `cpl plan` 会把运行时打出来。
+
+`deepseek-max` 是唯一不进推荐列表的预设：它**能跑**，但在 40 GiB 卡上预填充只有约
+21 tok/s（专家权重从磁盘读），100K 上下文的提示要等一个多小时。要它就用
+`cpl up -p deepseek-max` 显式指定。
 
 ## 兼容的客户端
 
