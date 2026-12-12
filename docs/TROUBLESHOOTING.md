@@ -377,3 +377,19 @@ strata generate: native experts: expert geometry is not whole blocks
 连带 `recompute-20261205/` 下的副本也进来了。
 
 **修法**：用 `fnmatch` 做真正的通配；匹配串里不含 `/` 时只认顶层文件。
+
+---
+
+## 21. `pkill -f <模式>` 把自己的命令杀了
+
+**现象**：一条 `colab ssh ... 'pkill -f llama-server; ...'` 发出去之后什么都没发生，
+日志没生成，进程也没起。
+
+**原因**：`pkill -f` 匹配的是**完整命令行**，而远程执行的那条 shell 命令行里
+本身就含 `llama-server` 这个字符串 —— 它把自己杀了。
+
+**修法**：让模式不匹配自身，常用写法是把其中一个字符放进方括号：
+
+```bash
+pkill -f "llama[-]server"
+```

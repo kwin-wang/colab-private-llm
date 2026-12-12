@@ -14,6 +14,8 @@ import time
 
 import typer
 
+from dataclasses import replace
+
 from . import engine, llama, models, provision, remote, state, tunnel
 from .presets import GPU_TIERS, PRESETS, get, recommend
 
@@ -173,10 +175,13 @@ def cmd_up(
     preset: str = typer.Option(DEFAULT_PRESET, "--preset", "-p"),
     session: str = typer.Option("", "--session", "-s", help="默认 cpl-<preset>"),
     local_port: int = typer.Option(0, "--local-port", help="默认跟远端一致"),
+    context: int = typer.Option(0, "--context", help="覆盖预设的上下文长度"),
     yes: bool = typer.Option(False, "--yes", "-y", help="跳过确认"),
 ) -> None:
     """申请实例 → 装运行时 → 下权重 → 起服务 → 建隧道 → 冒烟。"""
     p = get(preset)
+    if context:
+        p = replace(p, context=context)
     tier = GPU_TIERS[p.gpu]
     session = session or f"cpl-{p.name}"
     local_port = local_port or p.remote_port

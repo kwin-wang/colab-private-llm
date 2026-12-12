@@ -72,7 +72,7 @@ cpl down
 |---|---|---:|---|---|
 | `qwen-fast` | Qwen3.8-Flash-Next `Q2_0` | 66.4 GB | A100 40G | 116–147 tok/s |
 | `qwen-uncensored` | SC117 abliterated `Q2_0` | 66.8 GB | A100 40G | 110–147 tok/s |
-| `qwen4-uncensored` | Qwen4-35B-A3B Uncensored `Q4_K_M` | 38.6 GB | A100 40G | 49–98 tok/s |
+| `qwen4-uncensored` | Qwen4-35B-A3B Uncensored `Q4_K_M` | 38.6 GB | A100 40G | 49–98 tok/s，512K 上下文 |
 | `qwen4-quality` | Qwen4-35B-A3B Uncensored `Q6_K` | 54.1 GB | A100 80G | 未实测 |
 | `qwen-quality` | Qwen3.8-Flash-Next `IQ3_XXS` | 75.8 GB | A100 80G | 未实测 |
 | `deepseek-max` | DeepSeek V4.1 Flash `IQ1_M` | 231 GB | A100 80G | 1.5 tok/s @40G（不推荐） |
