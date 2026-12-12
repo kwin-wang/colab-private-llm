@@ -10,8 +10,15 @@ import re
 
 from . import remote
 
-STRATA_VERSION = "v0.2.13"          # 最后一个支持 DeepSeek 的版本，也是 Qwen 路径稳定的版本
+# 引擎版本按模型挑，不能全局写死：
+#   v0.2.13 是最后一个能跑 DeepSeek 的版本
+#   Qwen4-35B-A3B 从 v0.2.2x 起才进模型表
+STRATA_VERSION = "v0.2.13"
 STRATA_FEED = f"https://github.com/Niko1221/Strata/releases/download/{STRATA_VERSION}"
+
+
+def feed(version: str) -> str:
+    return f"https://github.com/Niko1221/Strata/releases/download/{version}"
 ENGINE_ROOT = "/root/.local/share/strata/components/engine"
 
 # 卡型 -> CUDA 计算能力，用于判断发布包是否覆盖
@@ -24,21 +31,21 @@ SM_BY_GPU = {
 }
 
 
-def install_script() -> str:
+def install_script(version: str) -> str:
+    url = feed(version)
     return (
         f"cd {remote.WORKDIR} && "
-        f"curl -fsSL {STRATA_FEED}/install.sh -o install.sh && "
-        f"STRATA_FEED={STRATA_FEED} bash install.sh && "
+        f"curl -fsSL {url}/install.sh -o install-{version}.sh && "
+        f"STRATA_FEED={url} bash install-{version}.sh && "
         f"echo ENGINE_INSTALL_DONE"
     )
 
 
-def install(session: str) -> str:
-    """装 Terminal。已装过则秒返回。"""
-    remote.run_background(session, install_script(), f"{remote.WORKDIR}/install.log")
-    remote.wait_for_marker(
-        session, f"{remote.WORKDIR}/install.log", "ENGINE_INSTALL_DONE", timeout=900
-    )
+def install(session: str, version: str = STRATA_VERSION) -> str:
+    """装指定版本的 Terminal。装过再跑是幂等的。"""
+    log = f"{remote.WORKDIR}/install-{version}.log"
+    remote.run_background(session, install_script(version), log)
+    remote.wait_for_marker(session, log, "ENGINE_INSTALL_DONE", timeout=1200)
     return engine_binary(session)
 
 
@@ -64,7 +71,7 @@ def supported_arches(session: str, binary: str) -> set[str]:
     return set(re.findall(r"sm_\d+", out))
 
 
-def ensure_arch(session: str, gpu_name: str) -> None:
+def ensure_arch(session: str, gpu_name: str, version: str = STRATA_VERSION) -> None:
     """目标架构缺失时源码编译。已经覆盖则直接返回。"""
     target = None
     for key, sm in SM_BY_GPU.items():
@@ -81,7 +88,7 @@ def ensure_arch(session: str, gpu_name: str) -> None:
     build = (
         f"set -e; cd {remote.WORKDIR}; "
         f"curl -fsSL https://codeload.github.com/Niko1221/Strata/tar.gz/refs/tags/"
-        f"{STRATA_VERSION} -o src.tgz; mkdir -p src; "
+        f"{version} -o src.tgz; mkdir -p src; "
         f"tar -xzf src.tgz -C src --strip-components=1; "
         f"cmake -S src -B build -DCMAKE_BUILD_TYPE=Release "
         f"-DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_DSV41=ON "
@@ -90,7 +97,6 @@ def ensure_arch(session: str, gpu_name: str) -> None:
         f"cmake --build build --target strata-dsv41 -j 8; "
         f"echo ARCH_BUILD_DONE"
     )
-    remote.run_background(session, build, f"{remote.WORKDIR}/build.log")
-    remote.wait_for_marker(
-        session, f"{remote.WORKDIR}/build.log", "ARCH_BUILD_DONE", timeout=3600
-    )
+    log = f"{remote.WORKDIR}/build-{version}.log"
+    remote.run_background(session, build, log)
+    remote.wait_for_marker(session, log, "ARCH_BUILD_DONE", timeout=3600)

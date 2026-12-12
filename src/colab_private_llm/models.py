@@ -35,13 +35,19 @@ def _hf_files(repo: str, include: str) -> list[tuple[str, int, str]]:
     ) as r:
         tree = json.load(r)
 
-    prefix = include.split("*")[0]
+    # 用 fnmatch 做真正的通配，别拿前缀当匹配：
+    # 以 "*" 开头的串（如 *AD-Q4_K_M*）用前缀法会把整个仓库都选中。
+    # 另外，不带 "/" 的匹配串只认顶层文件，否则会连带 recompute/ 下的副本。
+    import fnmatch
+
+    flat = "/" not in include
     picked = [
         (f["path"], f["size"], (f.get("lfs") or {}).get("oid", ""))
         for f in tree
         if f["path"].endswith(".gguf")
-        and f["path"].startswith(prefix)
         and f["size"] > 0
+        and fnmatch.fnmatch(f["path"], include)
+        and (not flat or "/" not in f["path"])
     ]
     if not picked:
         raise SystemExit(f"{repo} 里没有匹配 {include} 的 GGUF")
@@ -145,7 +151,7 @@ def pack(session: str, preset: Preset) -> str:
 PACKS_DIR = "/root/.local/share/strata/Strata-data/packs"
 
 
-def install_pack(session: str, pack_dir: str, model_key: str = "q2_0") -> None:
+def install_pack(session: str, pack_dir: str, model_key: str) -> None:
     """把自建的包放到启动器会复用的位置。
 
     启动器按模型名索引包（packs/q2_0），换过权重时旧包偏移对不上，
@@ -169,7 +175,7 @@ def serve_script(preset: Preset, wdir: str, port: int) -> str:
         f"set -e; cd {remote.WORKDIR}; "
         f"STRATA_UPDATE_CHECK=0 STRATA_CUDA=12 "
         f"/root/.local/bin/strata launch --model-path {wdir} "
-        f"--model q2_0 --context {preset.context} "
+        f"--model {preset.model_key} --context {preset.context} "
         f"--port {port} --access local --yes --no-tui "
         f"> {remote.WORKDIR}/serve.log 2>&1 < /dev/null; "
         f"echo SERVE_EXITED"

@@ -337,3 +337,43 @@ cpl logs -s engine | grep "engine started" | tail -1
 ```
 
 路径里必须出现你要的那个预设的权重名。
+
+---
+
+## 18. `expert geometry is not whole blocks`
+
+**现象**：按官方配方（`qwen4_split_gguf.py` → `iq_pack.py --compat-bf16`）打好包，引擎启动即退：
+
+```
+strata generate: native experts: expert geometry is not whole blocks
+```
+
+**原因**：那份 GGUF 的专家张量区域之间夹了别的张量，不是连续排布。
+引擎按"区域连续"推算每个专家的步长，算出来不是整块，于是拒绝加载。
+包本身是按文档做的，问题在文件布局。
+
+**修法**：这类量化档改用 llama.cpp 后端。模型卡本身也把 llama.cpp 列为可运行方式。
+
+---
+
+## 19. `the provided PTX was compiled with an unsupported toolchain`
+
+**现象**：llama.cpp 预编译包一加载模型就报这个 CUDA 错误。
+
+**原因**：驱动版本低于预编译包用的 CUDA。Colab 的驱动是 **CUDA 13.0**，
+而 llama.cpp 的 `cuda-13.5` 包用它编出来的 PTX 无法被 13.0 驱动 JIT。
+
+**修法**：用 `cuda-12.8` 的包。并且**把安装目录带上 CUDA 版本**
+（`llama-cuda12.8/`）——否则手动下过的 13.5 包会被 `installed()` 判定为已就绪而复用，
+问题会以"改完代码还是老错误"的形式复现。
+
+---
+
+## 20. 预设选中的文件比预期多几百 GB
+
+**现象**：`*AD-Q4_K_M*` 这种以 `*` 开头的匹配串，会把整个仓库的 GGUF 都算进下载量。
+
+**原因**：用"取 `*` 之前的前缀"来筛选文件——前缀是空串，等于全选；
+连带 `recompute-20261205/` 下的副本也进来了。
+
+**修法**：用 `fnmatch` 做真正的通配；匹配串里不含 `/` 时只认顶层文件。

@@ -14,7 +14,7 @@ import time
 
 import typer
 
-from . import engine, models, provision, remote, state, tunnel
+from . import engine, llama, models, provision, remote, state, tunnel
 from .presets import GPU_TIERS, PRESETS, get, recommend
 
 app = typer.Typer(add_completion=False, help="一条命令把 Colab 变成你的私人模型服务器")
@@ -33,7 +33,8 @@ def cmd_presets() -> None:
         tier = GPU_TIERS[preset.gpu]
         typer.echo(
             f"{preset.name:16} {preset.weights_gb:6.1f} GB  "
-            f"{tier.name:8}  {preset.expected_tps:16} {preset.description}"
+            f"{tier.name:8}  {preset.backend:6}  "
+            f"{preset.expected_tps:16} {preset.description}"
         )
 
 
@@ -48,6 +49,7 @@ def cmd_plan(preset: str = typer.Option(DEFAULT_PRESET, "--preset", "-p")) -> No
     typer.echo(f"模型      {p.repo}  ({p.include})")
     typer.echo(f"权重      {p.weights_gb} GB，加包和余量约需 {p.total_disk_gb()} GB 磁盘")
     typer.echo(f"显卡      {tier.name}（{tier.vram_gib} GiB）{tier.note}")
+    typer.echo(f"运行时    {p.backend}")
     typer.echo(f"上下文    {p.context:,} token")
     typer.echo(f"端口      远端 {p.remote_port} → 本地 {p.remote_port}")
     typer.echo(f"审查状态  {p.review}")
@@ -90,7 +92,9 @@ def cmd_status() -> None:
 @app.command("logs")
 def cmd_logs(
     lines: int = typer.Option(60, "--lines", "-n", help="显示末尾多少行"),
-    source: str = typer.Option("serve", "--source", "-s", help="serve|engine|download|pack|install"),
+    source: str = typer.Option(
+        "serve", "--source", "-s", help="serve|engine|download|pack|install"
+    ),
     follow: bool = typer.Option(False, "--follow", "-f", help="持续刷新，Ctrl-C 退出"),
 ) -> None:
     """看远端日志。默认是服务启动日志。"""
@@ -134,6 +138,36 @@ def cmd_bench() -> None:
 # ---------------------------------------------------------------- 有副作用的命令
 
 
+def _prepare_backend(session: str, p) -> None:
+    """按预设把运行时准备好。strata 要装引擎并核对架构；llama 只要解包预编译。"""
+    if p.backend == "llama":
+        if not llama.installed(session):
+            llama.install(session)
+        return
+    engine.install(session, p.engine_version)
+    name, _, _ = remote.gpu(session)
+    engine.ensure_arch(session, name, p.engine_version)
+
+
+def _start_service(session: str, p, port: int) -> None:
+    """起服务。strata 要先建包，llama 直接读 GGUF。"""
+    if p.backend == "llama":
+        remote.run_background(
+            session,
+            llama.serve_script(p, models.weights_dir(p.name), port),
+            f"{remote.WORKDIR}/serve.log",
+        )
+        return
+
+    pack_dir = models.pack(session, p)
+    models.install_pack(session, pack_dir, p.model_key)
+    remote.run_background(
+        session,
+        models.serve_script(p, models.weights_dir(p.name), port),
+        f"{remote.WORKDIR}/serve.log",
+    )
+
+
 @app.command("up")
 def cmd_up(
     preset: str = typer.Option(DEFAULT_PRESET, "--preset", "-p"),
@@ -141,7 +175,7 @@ def cmd_up(
     local_port: int = typer.Option(0, "--local-port", help="默认跟远端一致"),
     yes: bool = typer.Option(False, "--yes", "-y", help="跳过确认"),
 ) -> None:
-    """申请实例 → 装引擎 → 下权重 → 建包 → 起服务 → 建隧道。"""
+    """申请实例 → 装运行时 → 下权重 → 起服务 → 建隧道 → 冒烟。"""
     p = get(preset)
     tier = GPU_TIERS[p.gpu]
     session = session or f"cpl-{p.name}"
@@ -158,7 +192,7 @@ def cmd_up(
             raise typer.Exit("已取消。")
 
     try:
-        lock = state.acquire_lock()
+        state.acquire_lock()
     except state.Busy as exc:
         raise typer.Exit(str(exc))
 
@@ -175,28 +209,18 @@ def cmd_up(
         st.gpu_name = name
         typer.echo(f"实例就绪：{name}（{total} MiB）")
 
-        st.advance("provisioning", "安装引擎")
-        engine.install(session)
-        engine.ensure_arch(session, name)
-        typer.echo("引擎就绪")
+        st.advance("provisioning", f"准备运行时（{p.backend}）")
+        _prepare_backend(session, p)
+        typer.echo(f"运行时就绪（{p.backend}）")
 
         st.advance("downloading")
         models.download(session, p)
         typer.echo("权重就绪")
 
-        st.advance("packing")
-        pack_dir = models.pack(session, p)
-        models.install_pack(session, pack_dir)
-        typer.echo("原生包就绪")
-
         st.advance("serving")
         port = remote.pick_port(session, p.remote_port)
         st.remote_port = port
-        remote.run_background(
-            session,
-            models.serve_script(p, models.weights_dir(p.name), port),
-            f"{remote.WORKDIR}/serve.log",
-        )
+        _start_service(session, p, port)
         remote.wait_http(session, port)
         typer.echo("服务已就绪")
 
@@ -204,7 +228,7 @@ def cmd_up(
         proc = tunnel.start(session, local_port, port)
         info = tunnel.wait_ready(local_port)
         st.model_id = info["data"][0]["id"]
-        st.context = info["data"][0].get("meta", {}).get("n_ctx", 0)
+        st.context = info["data"][0].get("meta", {}).get("n_ctx", 0) or p.context
         st.pid = proc.pid
 
         result = tunnel.smoke(local_port, st.model_id)

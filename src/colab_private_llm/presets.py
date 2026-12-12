@@ -39,6 +39,14 @@ class Preset:
     need_repack: bool = False    # 社区改版权重需要重建包
     expected_tps: str = "未实测"
     review: str = "原版"
+    # 启动器按模型名索引包和预设，不同家族必须分开
+    model_key: str = "q2_0"
+    # 引擎版本要按模型挑：v0.2.13 是最后一个能跑 DeepSeek 的，Qwen4 需要新版
+    engine_version: str = "v0.2.13"
+    # 运行时：strata 能跑的就用 strata；它的原生专家路径不认的量化档走 llama.cpp
+    backend: str = "strata"
+    # llama.cpp 后端的别名，给客户端一个稳定的模型 id
+    alias: str = ""
 
     def total_disk_gb(self) -> float:
         """权重 + 原生包 + 日志余量。包约占权重的 2%，另留 5 GB 缓冲。"""
@@ -55,6 +63,8 @@ def _min_vram(preset: "Preset") -> int:
         "qwen-uncensored": 24,
         "qwen-quality": 32,
         "deepseek-max": 80,
+        "qwen4-uncensored": 24,
+        "qwen4-quality": 32,
     }.get(preset.name, 24)
 
 
@@ -87,6 +97,32 @@ PRESETS: dict[str, Preset] = {
         weights_gb=75.8,
         gpu="A100-80",
         expected_tps="未实测",
+    ),
+    "qwen4-uncensored": Preset(
+        name="qwen4-uncensored",
+        description="Qwen4-35B-A3B Uncensored Q4_K_M，35B 总参 / 3B 激活，40 GiB 卡跑得轻松",
+        repo="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+        include="*AD-Q4_K_M*",
+        weights_gb=38.6,
+        gpu="A100",
+        backend="llama",
+        alias="qwen4-35b-a3b-uncensored",
+        context=262_144,
+        expected_tps="49-63 tok/s",
+        review="abliterated（无内置护栏）",
+    ),
+    "qwen4-quality": Preset(
+        name="qwen4-quality",
+        description="Qwen4-35B-A3B Uncensored Q6_K，质量更高，需要 80 GiB 卡",
+        repo="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+        include="*AD-Q6_K-*",
+        weights_gb=54.1,
+        gpu="A100-80",
+        backend="llama",
+        alias="qwen4-35b-a3b-uncensored-q6",
+        context=262_144,
+        expected_tps="未实测",
+        review="abliterated（无内置护栏）",
     ),
     "deepseek-max": Preset(
         name="deepseek-max",
