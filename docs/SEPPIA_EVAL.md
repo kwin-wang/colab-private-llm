@@ -28,7 +28,25 @@ cmake --build build/sm80 -j 8
 
 TTFT 中位数 45 ms。
 
-## 对照：同一张 A100 上的 llama.cpp
+## 同条件对照（同一份权重、同一台卡、同一组提示）
+
+权重 `unsloth Qwen4-35B-A3B UD-IQ4_XS`（31 GB），A100 40GB，32K 上下文，
+4 条中文提示、各生成 128 token、温度 0、先热身 4 轮：
+
+| 引擎 | 每次 | 中位 |
+|---|---|---:|
+| **llama.cpp**（`-ngl 99 -fa on --jinja`） | 67.5 / 68.7 / 73.5 / 75.5 | **73.5 tok/s** |
+| **seppia**（`--quant kv=seal2 --embed-host`，MTP 草稿默认开） | 245.9 / 242.9 / 253.2 / 283.7 | **253.2 tok/s** |
+
+**3.4 倍。**
+
+口径说明：llama.cpp 取的是它自报的 `timings.predicted_per_second`（纯解码）；
+seppia 取的是墙钟时间（含 HTTP 与预填充），所以这个倍数偏保守。
+
+另外 seppia 自带的 60-prompt 基准在同一权重上是：纯解码 195.8、开 MTP 305.6
+（64K 上下文）。按纯解码算，对 llama.cpp 的倍数是 **2.7×**。
+
+## 对照：同一张 A100 上的 llama.cpp（不同权重，仅供参考）
 
 | 引擎 | 量化 | 草稿 | 解码 |
 |---|---|---|---:|
