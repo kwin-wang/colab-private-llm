@@ -477,3 +477,20 @@ where its verify rounds read 3.3x a token's bytes and gain nothing (--dspark on 
 
 **结论**：这不是故障，是正确判断。草稿模型只在专家能驻留显存时才值得用
 （例如 80 GiB 卡）。排错时先看引擎日志里的这一行，别急着怀疑配置。
+
+---
+
+## 26. `cpl status` 报出一个不存在的会话
+
+**现象**：明明已经释放了所有实例，`cpl status` 还列出一个叫 `colab` 的会话：
+
+```
+未运行（上次预设：deepseek-max）
+  会话 colab
+```
+
+**原因**：`colab sessions` 没有实例时会输出 `[colab] No active sessions found on server.`。
+解析器把"以 `[` 开头、包含 `]`"当成会话行，于是把 CLI 自己的提示前缀当成了会话名。
+
+**修法**：跳过 `[colab]` 这一种前缀。解析逻辑拆成了纯函数 `parse_sessions()`，
+配了三个测试覆盖（空列表、真实会话、提示与真实会话混排）。

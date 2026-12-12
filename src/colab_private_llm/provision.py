@@ -33,16 +33,26 @@ def _colab(argv: list[str], timeout: int = 300) -> str:
     return proc.stdout
 
 
-def sessions() -> list[dict]:
-    out = _colab(["sessions"], timeout=60)
+def parse_sessions(text: str) -> list[dict]:
+    """把 `colab sessions` 的输出解析成会话列表。
+
+    CLI 自己的提示也是 "[...]" 开头（例如 "[colab] No active sessions found"），
+    不加这层过滤就会凭空造出一个叫 colab 的会话。
+    """
     rows = []
-    for line in out.splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line.startswith("[") or "]" not in line:
             continue
         name = line[1 : line.index("]")]
+        if name == "colab":
+            continue
         rows.append({"name": name, "raw": line})
     return rows
+
+
+def sessions() -> list[dict]:
+    return parse_sessions(_colab(["sessions"], timeout=60))
 
 
 def find(name: str) -> dict | None:
